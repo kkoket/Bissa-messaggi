@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Messaggi Bissa</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 600px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #fbeefe;
+            min-height: 100vh;
+            box-sizing: border-box;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+        }
+        body > * { width: 100%; box-sizing: border-box; }
+        h1 { color: #db99ef; }
+        input, button {
+            padding: 12px;
+            font-size: 16px;
+            border-radius: 8px;
+            border: 1px solid #ddd;
+        }
+        button {
+            background-color: #db99ef;
+            color: white;
+            border: none;
+            cursor: pointer;
+        }
+        button:hover { background-color: #c97fe3; }
+        .stack input, .stack button {
+            display: block;
+            width: 100%;
+            margin: 12px 0;
+        }
+        .row { display: flex; gap: 8px; }
+        .row input { flex: 1; min-width: 0; }
+        #messaggi {
+            background: white;
+            border-radius: 12px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 8px rgba(83, 34, 90, 0.1);
+            max-height: 55vh;
+            overflow-y: auto;
+            text-align: left;
+        }
+        .messaggio { border-bottom: 1px solid #eee; padding: 12px 0; }
+        .messaggio.mine { text-align: right; }
+        .autore { font-weight: bold; color: #db99ef; }
+        .messaggio.mine .autore { color: #a64fc4; }
+        .data { font-size: 12px; color: #999; }
+        .code {
+            font-size: 2rem;
+            font-weight: bold;
+            letter-spacing: 4px;
+            color: #db99ef;
+            user-select: all;
+        }
+        .code.small { font-size: 0.8rem; letter-spacing: 0; word-break: break-all; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+<body>
+    <section id="register-view" class="stack">
+        <h1>Welcome to Messaggi Bissa</h1>
+        <input type="text" id="username" placeholder="Choose a username">
+        <button onclick="register()">Join</button>
+        <p id="register-error"></p>
+
+        <details>
+            <summary>I already have an account</summary>
+            <input type="text" id="recovery-key" placeholder="Your recovery key">
+            <button onclick="signIn()">Sign in</button>
+            <p id="signin-error"></p>
+        </details>
+    </section>
+
+    <section id="pair-view" class="stack" hidden>
+        <h1>Connect with your partner</h1>
+        <p>Your code, to send to your partner:</p>
+        <p class="code" id="my-code"></p>
+        <p>Or type the code you received:</p>
+        <input type="text" id="partner-code" placeholder="Partner's code">
+        <button onclick="pair()">Connect</button>
+        <p id="pair-error"></p>
+
+        <details>
+            <summary>Recovery key (save it somewhere safe)</summary>
+            <p class="code small" id="my-token"></p>
+        </details>
+    </section>
+
+    <section id="chat-view" hidden>
+        <h1>Messaggi Bissa</h1>
+        <div id="messaggi">
+            <p>Caricamento messaggi...</p>
+        </div>
+        <div class="row">
+            <input type="text" id="testo" placeholder="Leave a message...">
+            <button onclick="invia()">Invia</button>
+        </div>
+    </section>
+
+    <script>
+        const API = "http://127.0.0.1:8000";
+        let pollTimer = null;
+        let waitTimer = null;
+        let lastCount = -1;
+
+        function esc(text) {
+            const div = document.createElement("div");
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function authHeaders() {
+            return { "X-Token": localStorage.getItem("token") };
+        }
+
+        function showView(id) {
+            for (const view of ["register-view", "pair-view", "chat-view"]) {
+                document.getElementById(view).hidden = (view !== id);
+            }
+        }
+
+        async function caricaMessaggi() {
+            const box = document.getElementById("messaggi");
+            try {
+                const res = await fetch(API + "/messages", { headers: authHeaders() });
+                if (res.status === 401) {
+                    clearInterval(pollTimer);
+                    pollTimer = null;
+                    lastCount = -1;
+                    start();
+                    return;
+                }
+                if (!res.ok) return;
+
+                const data = await res.json();
+                if (data.length === lastCount) return;
+                lastCount = data.length;
+
+                if (data.length === 0) {
+                    box.innerHTML = "<p>Nothing here... write first ^^</p>";
+                    return;
+                }
+                box.innerHTML = data.map(m => `
+                    <div class="messaggio ${m.mine ? "mine" : ""}">
+                        <div class="autore">${esc(m.author)}</div>
+                        <div>${esc(m.text)}</div>
+                        <div class="data">${esc(m.date)}</div>
+                    </div>
+                `).join("");
+                box.scrollTop = box.scrollHeight;
+            } catch (e) {
+                box.innerHTML = "<p>Can't reach the server right now.</p>";
+                lastCount = -1;
+            }
+        }
+
+        async function invia() {
+            const input = document.getElementById("testo");
+            const text = input.value.trim();
+            if (!text) return;
+
+            const res = await fetch(API + "/messages", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", ...authHeaders() },
+                body: JSON.stringify({ text: text })
+            });
+            if (!res.ok) return;
+
+            input.value = "";
+            caricaMessaggi();
+        }
+
+        function showChat() {
+            clearInterval(waitTimer);
+            waitTimer = null;
+            lastCount = -1;
+            showView("chat-view");
+            caricaMessaggi();
+            if (!pollTimer) pollTimer = setInterval(caricaMessaggi, 5000);
+        }
+
+        function showPair(info) {
+            document.getElementById("my-code").textContent = info.invite_code;
+            document.getElementById("my-token").textContent = localStorage.getItem("token");
+            showView("pair-view");
+            if (!waitTimer) waitTimer = setInterval(start, 5000);
+        }
+
+        async function register() {
+            const name = document.getElementById("username").value.trim();
+            const error = document.getElementById("register-error");
+            if (name.length < 3) {
+                error.textContent = "The username needs at least 3 characters";
+                return;
+            }
+            try {
+                const res = await fetch(API + "/register", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ username: name })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    error.textContent = data.detail;
+                    return;
+                }
+                localStorage.setItem("username", data.username);
+                localStorage.setItem("token", data.token);
+                localStorage.setItem("invite_code", data.invite_code);
+                start();
+            } catch (e) {
+                error.textContent = "Can't reach the server";
+            }
+        }
+
+        async function signIn() {
+            const key = document.getElementById("recovery-key").value.trim();
+            const error = document.getElementById("signin-error");
+            if (!key) return;
+            try {
+                const res = await fetch(API + "/me", { headers: { "X-Token": key } });
+                if (!res.ok) {
+                    error.textContent = "Invalid recovery key";
+                    return;
+                }
+                const info = await res.json();
+                localStorage.setItem("username", info.username);
+                localStorage.setItem("token", key);
+                localStorage.setItem("invite_code", info.invite_code);
+                start();
+            } catch (e) {
+                error.textContent = "Can't reach the server";
+            }
+        }
+
+        async function pair() {
+            const code = document.getElementById("partner-code").value.trim();
+            const error = document.getElementById("pair-error");
+            if (!code) return;
+            try {
+                const res = await fetch(API + "/pair", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", ...authHeaders() },
+                    body: JSON.stringify({ invite_code: code })
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    error.textContent = data.detail;
+                    return;
+                }
+                start();
+            } catch (e) {
+                error.textContent = "Can't reach the server";
+            }
+        }
+
+        async function start() {
+            if (!localStorage.getItem("token")) {
+                clearInterval(waitTimer);
+                waitTimer = null;
+                showView("register-view");
+                return;
+            }
+            try {
+                const res = await fetch(API + "/me", { headers: authHeaders() });
+                if (res.status === 401) {
+                    localStorage.clear();
+                    clearInterval(waitTimer);
+                    waitTimer = null;
+                    showView("register-view");
+                    return;
+                }
+                const info = await res.json();
+                if (info.partner) {
+                    showChat();
+                } else {
+                    showPair(info);
+                }
+            } catch (e) {
+                if (!waitTimer && !pollTimer) {
+                    showView("register-view");
+                    document.getElementById("register-error").textContent = "Can't reach the server";
+                }
+            }
+        }
+
+        document.getElementById("testo").addEventListener("keydown", e => {
+            if (e.key === "Enter") invia();
+        });
+
+        start();
+    </script>
+</body>
+</html>
