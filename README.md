@@ -1,6 +1,6 @@
 # Bissa Messages
 
-A private, sweet messaging app for couples.  
+A private messaging app.  
 Two people can create accounts, connect with an invite code, and exchange messages in a private shared chat.
 
 ## Features
